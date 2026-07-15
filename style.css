@@ -1,0 +1,170 @@
+// storage.js — estado global, persistência local e matemática de XP/nível
+
+let state = {
+  xp: { FIT: 0, NUT: 0, INT: 0, LAI: 0, FIN: 0 },
+  gold: 0,
+  checkedToday: {},
+  lastActiveDate: null,
+  streak: 0,
+  dailyLog: {},
+  weekStart: null,
+  quests: {},
+  customRewards: [],
+  redeemedLog: [],
+  historyLog: {},
+  weeklySurpriseUsedIds: [],
+  weeklySurpriseCount: 0,
+  todaysSurprise: null,
+  profile: { name: '', avatar: '🧙', currentBook: '', currentHobby: '', weightGoal: null },
+  weightLog: {},
+  stats: { totalDailiesCompleted: 0, dailiesByAttr: { FIT: 0, NUT: 0, INT: 0, LAI: 0, FIN: 0 }, totalQuestsCompleted: 0, maxStreak: 0, totalRedeemed: 0, totalObjectivesCompleted: 0 },
+  objectives: [],
+  unlockedAchievements: [],
+};
+
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function mondayOf(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d.toISOString().slice(0, 10);
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) state = { ...state, ...JSON.parse(raw) };
+  } catch (e) {
+    console.error('Falha ao carregar progresso salvo:', e);
+  }
+
+  const today = todayStr();
+
+  if (state.lastActiveDate !== today) {
+    const allDoneYesterday = state.lastActiveDate && DAILIES.every(d => state.checkedToday[d.id]);
+    if (state.lastActiveDate) {
+      state.dailyLog[state.lastActiveDate] = !!allDoneYesterday;
+      const y = new Date(state.lastActiveDate);
+      const t = new Date(today);
+      const diffDays = Math.round((t - y) / 86400000);
+      if (allDoneYesterday && diffDays === 1) {
+        state.streak = (state.streak || 0) + 1;
+      } else if (diffDays !== 0) {
+        state.streak = 0;
+      }
+      state.stats.maxStreak = Math.max(state.stats.maxStreak || 0, state.streak || 0);
+    }
+    state.checkedToday = {};
+    state.lastActiveDate = today;
+
+    if (state.weeklySurpriseCount < 2 && Math.random() < 0.35) {
+      const availablePool = SURPRISE_POOL.filter(s => !state.weeklySurpriseUsedIds.includes(s.id));
+      if (availablePool.length > 0) {
+        const pick = availablePool[Math.floor(Math.random() * availablePool.length)];
+        state.todaysSurprise = { ...pick, claimed: false };
+        state.weeklySurpriseUsedIds.push(pick.id);
+        state.weeklySurpriseCount++;
+      } else {
+        state.todaysSurprise = null;
+      }
+    } else {
+      state.todaysSurprise = null;
+    }
+  }
+
+  const monday = mondayOf(today);
+  if (state.weekStart !== monday) {
+    state.weekStart = monday;
+    state.quests = {};
+    state.weeklySurpriseUsedIds = [];
+    state.weeklySurpriseCount = 0;
+  }
+
+  save();
+}
+
+function save() {
+  const today = todayStr();
+  state.historyLog[today] = { ...state.xp };
+  const dates = Object.keys(state.historyLog).sort();
+  if (dates.length > 90) {
+    dates.slice(0, dates.length - 90).forEach(d => delete state.historyLog[d]);
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (e) {
+    console.error('Falha ao salvar progresso:', e);
+  }
+}
+
+function resetAll() {
+  if (confirm('Zerar todo o progresso do personagem (diárias, quests, perfil e recompensas)?')) {
+    state = {
+      xp: { FIT: 0, NUT: 0, INT: 0, LAI: 0, FIN: 0 }, gold: 0, checkedToday: {},
+      lastActiveDate: todayStr(), streak: 0, dailyLog: {}, weekStart: mondayOf(todayStr()),
+      quests: {}, customRewards: [], redeemedLog: [], historyLog: {},
+      weeklySurpriseUsedIds: [], weeklySurpriseCount: 0, todaysSurprise: null,
+      profile: { name: '', avatar: '🧙', currentBook: '', currentHobby: '', weightGoal: null },
+      weightLog: {},
+      stats: { totalDailiesCompleted: 0, dailiesByAttr: { FIT: 0, NUT: 0, INT: 0, LAI: 0, FIN: 0 }, totalQuestsCompleted: 0, maxStreak: 0, totalRedeemed: 0, totalObjectivesCompleted: 0 },
+      objectives: [],
+      unlockedAchievements: [],
+    };
+    save();
+    renderAll();
+  }
+}
+
+function exportBackup() {
+  const dataStr = JSON.stringify(state, null, 2);
+  const blob = new Blob([dataStr], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `liferpg-backup-${todayStr()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importBackup(file) {
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const imported = JSON.parse(e.target.result);
+      state = { ...state, ...imported };
+      save();
+      renderAll();
+      showToast('Backup importado com sucesso!');
+    } catch (err) {
+      alert('Arquivo de backup inválido.');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function xpForNextLevel(level) {
+  return 50 * level * level + 50 * level;
+}
+
+function levelFromXp(totalXp) {
+  let level = 1, remaining = totalXp;
+  while (remaining >= xpForNextLevel(level)) { remaining -= xpForNextLevel(level); level++; }
+  const needed = xpForNextLevel(level);
+  return { level, current: remaining, needed, pct: Math.round((remaining / needed) * 100) };
+}
+
+function currentTier() {
+  const totalXp = Object.values(state.xp).reduce((a, b) => a + b, 0);
+  const lvl = levelFromXp(totalXp).level;
+  return Math.min(5, Math.floor((lvl - 1) / 5) + 1);
+}
+
+function globalTitle(level) {
+  let title = GLOBAL_TITLES[0][1];
+  for (const [lvl, name] of GLOBAL_TITLES) if (level >= lvl) title = name;
+  return title;
+}

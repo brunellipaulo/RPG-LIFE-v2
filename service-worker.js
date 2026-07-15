@@ -1,67 +1,77 @@
-// shop.js — loja de recompensas (padrão + personalizadas)
+// quests.js — desafios semanais (resetam toda segunda-feira)
 
-function addReward() {
-  const labelInput = document.getElementById('newRewardLabel');
-  const costInput = document.getElementById('newRewardCost');
-  const label = labelInput.value.trim();
-  const cost = parseInt(costInput.value, 10);
-  if (!label || !cost || cost <= 0) return;
-  state.customRewards.push({ id: 'custom-' + Date.now(), label, cost, custom: true });
-  labelInput.value = '';
-  costInput.value = '';
-  save();
-  renderShopTab();
+function questProgress(q) {
+  if (q.kind === 'auto') {
+    let count = 0;
+    const start = new Date(state.weekStart + 'T00:00:00');
+    for (const [dateStr, done] of Object.entries(state.dailyLog)) {
+      const d = new Date(dateStr + 'T00:00:00');
+      if (done && d >= start) count++;
+    }
+    return Math.min(count, q.target);
+  }
+  const qState = state.quests[q.id] || { progress: 0 };
+  return Math.min(qState.progress || 0, q.target);
 }
 
-function deleteReward(id) {
-  state.customRewards = state.customRewards.filter(r => r.id !== id);
-  save();
-  renderShopTab();
-}
+function isQuestClaimed(qId) { return !!(state.quests[qId] && state.quests[qId].claimed); }
 
-function redeemReward(id) {
-  const all = [...DEFAULT_REWARDS, ...state.customRewards];
-  const reward = all.find(r => r.id === id);
-  if (!reward || state.gold < reward.cost) return;
-  state.gold -= reward.cost;
-  state.redeemedLog.unshift({ label: reward.label, cost: reward.cost, date: todayStr() });
-  state.redeemedLog = state.redeemedLog.slice(0, 8);
-  state.stats.totalRedeemed = (state.stats.totalRedeemed || 0) + 1;
-  showToast(`Resgatado: ${reward.label}`);
-  checkAchievements();
+function incrementQuest(qId) {
+  const q = QUESTS.find(x => x.id === qId);
+  if (!state.quests[qId]) state.quests[qId] = { progress: 0, claimed: false };
+  if (state.quests[qId].claimed) return;
+  state.quests[qId].progress = Math.min((state.quests[qId].progress || 0) + q.step, q.target);
+  checkQuestCompletion(q);
   save();
   renderAll();
 }
 
-function renderShopTab() {
-  const rewardsContainer = document.getElementById('rewardsContainer');
-  if (!rewardsContainer) return;
-  rewardsContainer.innerHTML = '';
+function checkQuestCompletion(q) {
+  const progress = questProgress(q);
+  if (!state.quests[q.id]) state.quests[q.id] = { progress: 0, claimed: false };
+  if (progress >= q.target && !state.quests[q.id].claimed) {
+    state.quests[q.id].claimed = true;
+    state.xp[q.attr] += q.xp;
+    state.gold += q.gold;
+    state.stats.totalQuestsCompleted = (state.stats.totalQuestsCompleted || 0) + 1;
+    showToast(`Quest completa! +${q.xp} XP · +${q.gold} 🪙`);
+    checkAchievements();
+  }
+}
 
-  [...DEFAULT_REWARDS, ...state.customRewards].forEach(r => {
-    const canAfford = state.gold >= r.cost;
+function renderQuestsTab() {
+  const weekLabel = document.getElementById('questsWeekLabel');
+  if (weekLabel) weekLabel.textContent = `semana de ${state.weekStart.split('-').reverse().join('/')}`;
+
+  const questsContainer = document.getElementById('questsContainer');
+  if (!questsContainer) return;
+  questsContainer.innerHTML = '';
+
+  QUESTS.forEach(q => {
+    const meta = ATTRS[q.attr];
+    const progress = questProgress(q);
+    if (q.kind === 'auto') checkQuestCompletion(q);
+    const claimed = isQuestClaimed(q.id);
+    const pct = Math.round((progress / q.target) * 100);
     const card = document.createElement('div');
-    card.className = 'reward-card';
+    card.className = 'quest-card' + (claimed ? ' claimed' : '');
     card.innerHTML = `
-      <div>
-        <div class="reward-label">${r.label}</div>
-        <div class="reward-cost">🪙 ${r.cost}</div>
+      <div class="quest-top">
+        <div>
+          <div class="quest-label">${q.label}</div>
+          <div class="quest-tag" style="color:${meta.color}">${meta.icon} ${meta.name}</div>
+        </div>
+        <div class="quest-reward">
+          ${claimed ? '<span class="quest-claimed-tag">✓ Concluída</span>' : `<span style="color:${meta.color}">+${q.xp} XP</span><br><span style="color:#E8A33D">+${q.gold} 🪙</span>`}
+        </div>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button class="redeem-btn" ${canAfford ? '' : 'disabled'} onclick="redeemReward('${r.id}')">Resgatar</button>
-        ${r.custom ? `<button class="delete-reward" onclick="deleteReward('${r.id}')">✕</button>` : ''}
+      <div class="quest-progress-row">
+        <div class="quest-bar-bg"><div class="quest-bar-fill" style="width:${pct}%;background:${meta.color}"></div></div>
+        <div class="quest-progress-text">${progress}/${q.target} ${q.unit}</div>
+        ${q.kind === 'counter' ? `<button class="quest-btn" ${claimed ? 'disabled' : ''} onclick="incrementQuest('${q.id}')">+</button>` : ''}
       </div>
     `;
-    rewardsContainer.appendChild(card);
+    questsContainer.appendChild(card);
   });
-
-  const logDiv = document.getElementById('redeemedLog');
-  if (logDiv) {
-    if (state.redeemedLog.length) {
-      logDiv.innerHTML = '<div class="mono" style="margin-bottom:6px;">RESGATADO RECENTEMENTE</div>' +
-        state.redeemedLog.map(r => `${r.date.split('-').reverse().join('/')} — ${r.label} (🪙 ${r.cost})`).join('<br>');
-    } else {
-      logDiv.innerHTML = '';
-    }
-  }
+  save();
 }

@@ -1,92 +1,91 @@
-// missions.js — missões diárias com dificuldade progressiva + desafios surpresa
+// player.js — perfil do personagem: nome, avatar, peso, livro atual, hobby atual
 
-function toggleMission(id) {
-  const wasChecked = !!state.checkedToday[id];
-  const mission = DAILIES.find(d => d.id === id);
-  const tier = currentTier();
-  const entry = mission.tiers[tier - 1];
-  state.checkedToday[id] = !wasChecked;
-
-  if (!wasChecked) {
-    state.xp[mission.attr] += entry.xp;
-    state.gold += entry.gold;
-    state.stats.totalDailiesCompleted = (state.stats.totalDailiesCompleted || 0) + 1;
-    state.stats.dailiesByAttr[mission.attr] = (state.stats.dailiesByAttr[mission.attr] || 0) + 1;
-    showToast(`+${entry.xp} XP (${ATTRS[mission.attr].name}) · +${entry.gold} 🪙`);
-    checkAchievements();
-  } else {
-    state.xp[mission.attr] = Math.max(0, state.xp[mission.attr] - entry.xp);
-    state.gold = Math.max(0, state.gold - entry.gold);
-  }
+function updateProfileField(field, value) {
+  state.profile[field] = value;
   save();
-  renderAll();
+  if (field === 'name' || field === 'avatar') renderHeroProfile();
 }
 
-function toggleSurprise() {
-  if (!state.todaysSurprise || state.todaysSurprise.claimed) return;
-  const s = state.todaysSurprise;
-  s.claimed = true;
-  state.xp[s.attr] += s.xp;
-  state.gold += s.gold;
-  showToast(`⭐ Desafio surpresa! +${s.xp} XP · +${s.gold} 🪙`);
+function selectAvatar(emoji) {
+  state.profile.avatar = emoji;
   save();
-  renderAll();
+  renderHeroProfile();
+  renderProfileTab();
 }
 
-function renderDailiesTab() {
-  const missionsContainer = document.getElementById('missionsContainer');
-  if (!missionsContainer) return;
-  missionsContainer.innerHTML = '';
+function registerWeight() {
+  const input = document.getElementById('weightInput');
+  const val = parseFloat(input.value);
+  if (!val || val <= 0) return;
+  state.weightLog[todayStr()] = val;
+  input.value = '';
+  save();
+  showToast(`Peso registrado: ${val} kg`);
+  renderProfileTab();
+}
 
-  const tier = currentTier();
-  const tierNote = document.getElementById('tierNote');
-  if (tierNote) {
-    tierNote.textContent = `Dificuldade atual: nível ${tier}/5 · as missões evoluem com seu Nível Global`;
+function renderHeroProfile() {
+  const nameEl = document.getElementById('profileNameDisplay');
+  const avatarEl = document.getElementById('profileAvatarDisplay');
+  if (nameEl) nameEl.textContent = state.profile.name || 'Aventureiro';
+  if (avatarEl) avatarEl.textContent = state.profile.avatar || '🧙';
+}
+
+function renderProfileTab() {
+  const nameInput = document.getElementById('profileName');
+  const goalInput = document.getElementById('weightGoalInput');
+  const bookInput = document.getElementById('currentBookInput');
+  const hobbyInput = document.getElementById('currentHobbyInput');
+  if (!nameInput) return;
+
+  nameInput.value = state.profile.name || '';
+  goalInput.value = state.profile.weightGoal ?? '';
+  bookInput.value = state.profile.currentBook || '';
+  hobbyInput.value = state.profile.currentHobby || '';
+
+  const avatarRow = document.getElementById('avatarRow');
+  avatarRow.innerHTML = AVATAR_OPTIONS.map(a =>
+    `<div class="avatar-option ${state.profile.avatar === a ? 'selected' : ''}" onclick="selectAvatar('${a}')">${a}</div>`
+  ).join('');
+
+  const weightDates = Object.keys(state.weightLog).sort();
+  const insightRow = document.getElementById('weightInsightRow');
+  const chartDiv = document.getElementById('weightChart');
+
+  if (weightDates.length === 0) {
+    insightRow.innerHTML = '';
+    chartDiv.innerHTML = `<div class="mono" style="color:#5B6472;font-size:12px;padding:60px 0;text-align:center;">registre seu peso pra começar a ver a evolução</div>`;
+    return;
   }
 
-  if (state.todaysSurprise) {
-    const s = state.todaysSurprise;
-    const meta = ATTRS[s.attr];
-    const card = document.createElement('div');
-    card.className = 'mission-row' + (s.claimed ? ' done' : '');
-    card.style.borderColor = '#E8A33D';
-    card.onclick = () => toggleSurprise();
-    card.innerHTML = `
-      <div class="mission-check" style="${s.claimed ? 'background:#E8A33D;border-color:#E8A33D;color:#12151A;' : 'border-color:#E8A33D;'}">${s.claimed ? '✓' : '⭐'}</div>
-      <div class="mission-body">
-        <div class="mission-label ${s.claimed ? 'done' : ''}">${s.label}</div>
-        <div class="mission-tag" style="color:#E8A33D">⭐ Desafio Surpresa · ${meta.icon} ${meta.name}</div>
-      </div>
-      <div class="mission-reward">
-        <span style="color:#E8A33D">+${s.xp} XP</span>
-        <span style="color:#E8A33D">+${s.gold} 🪙</span>
-      </div>
-    `;
-    missionsContainer.appendChild(card);
+  const first = state.weightLog[weightDates[0]];
+  const last = state.weightLog[weightDates[weightDates.length - 1]];
+  const diff = (last - first).toFixed(1);
+  const diffLabel = diff > 0 ? `+${diff} kg` : `${diff} kg`;
+
+  let goalHtml = '';
+  if (state.profile.weightGoal) {
+    const remaining = (last - state.profile.weightGoal).toFixed(1);
+    goalHtml = `
+      <div class="insight-card">
+        <div class="insight-label mono">FALTA PRA META</div>
+        <div class="insight-value">${remaining > 0 ? remaining + ' kg' : 'meta atingida! 🎉'}</div>
+      </div>`;
   }
 
-  let doneCount = 0;
-  DAILIES.forEach(d => {
-    const isDone = !!state.checkedToday[d.id];
-    if (isDone) doneCount++;
-    const meta = ATTRS[d.attr];
-    const entry = d.tiers[tier - 1];
-    const row = document.createElement('div');
-    row.className = 'mission-row' + (isDone ? ' done' : '');
-    row.onclick = () => toggleMission(d.id);
-    row.innerHTML = `
-      <div class="mission-check">${isDone ? '✓' : ''}</div>
-      <div class="mission-body">
-        <div class="mission-label ${isDone ? 'done' : ''}">${entry.label}</div>
-        <div class="mission-tag" style="color:${meta.color}">${meta.icon} ${meta.name}</div>
-      </div>
-      <div class="mission-reward">
-        <span style="color:${meta.color}">+${entry.xp} XP</span>
-        <span style="color:#E8A33D">+${entry.gold} 🪙</span>
-      </div>
-    `;
-    missionsContainer.appendChild(row);
-  });
-  const progressEl = document.getElementById('missionsProgress');
-  if (progressEl) progressEl.textContent = `${doneCount}/${DAILIES.length}`;
+  insightRow.innerHTML = `
+    <div class="insight-card">
+      <div class="insight-label mono">PESO ATUAL</div>
+      <div class="insight-value">${last} kg</div>
+    </div>
+    <div class="insight-card">
+      <div class="insight-label mono">DESDE O INÍCIO</div>
+      <div class="insight-value">${diffLabel}</div>
+    </div>
+    ${goalHtml}
+  `;
+
+  const formatDate = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
+  const dataset = [{ name: 'Peso', color: '#4FD1AE', data: weightDates.map(d => state.weightLog[d]) }];
+  chartDiv.innerHTML = buildLineChartSVG(weightDates.map(formatDate), dataset, false);
 }
